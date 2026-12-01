@@ -43,18 +43,18 @@ async def generate_single_thumbnail(thumbnail_id:str,prompt:str,headshot_url:str
     style_prompt = STYLES[style_name]
     
     try:
-        image_byte = await generate_thumbnail(prompt, headshot_url, style_prompt)
+        image_byte = await generate_thumbnail(prompt, style_prompt, headshot_url)
         with Session(engine) as session:
             thumb = session.get(Thumbnail, thumbnail_id)
-            jod_id = thumb.job_id
+            job_id = thumb.job_id
         url = upload_file(
             file_bytes=image_byte,
             file_name=f"{thumbnail_id}.png",
-            folder_path=f"thumbnails/{jod_id}/",
+            folder=f"thumbnails/{job_id}/",
         )
         with Session(engine) as session:
             thumb = session.get(Thumbnail, thumbnail_id)
-            thumb.imagekit_url = url,
+            thumb.imagekit_url = url
             thumb.status = "completed"
             session.add(thumb)
             session.commit()
