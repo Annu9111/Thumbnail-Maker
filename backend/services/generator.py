@@ -52,8 +52,22 @@ async def generate_single_thumbnail(thumbnail_id:str,prompt:str,headshot_url:str
             file_name=f"{thumbnail_id}.png",
             folder_path=f"thumbnails/{jod_id}/",
         )
+        with Session(engine) as session:
+            thumb = session.get(Thumbnail, thumbnail_id)
+            thumb.imagekit_url = url,
+            thumb.status = "completed"
+            session.add(thumb)
+            session.commit()
+        logger.info(f"Thumbnail {thumbnail_id} generated and uploaded successfully.")
+        
+            
+        
     except Exception as e:
-        pass
-    
-    
-    
+            logger.error(f"Error generating thumbnail {thumbnail_id}: {e}")
+            with Session(engine) as session:
+                thumb = session.get(Thumbnail, thumbnail_id)
+                thumb.status = "failed"
+                thumb.error_message = str(e)[:500]
+                session.add(thumb)
+                session.commit()
+                
