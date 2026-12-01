@@ -138,6 +138,24 @@ async def stream_job_status(job_id: str):
                             "imagekit_url": t.imagekit_url,
                             "variants": variants
                         })
+                        yield f"event: thumbnail ready\ndata:{data}\n\n"
+                        sent_thumbnails.add(t.id)
+                    
+                    elif t.status == "failed":
+                        data = json.dumps({
+                            "thumbnail_id": t.id,
+                            "style_name": t.style_name,
+                            "error_message": t.error_message
+                        })
+                        yield f"event: thumbnail failed\ndata:{data}\n\n"
+                        sent_thumbnails.add(t.id)
+                
+                all_done = all(t.status in ["completed", "failed"] for t in thumbnails)
+                if all_done and len(sent_thumbnails) == len(thumbnails):
+                    yield f"event: job completed\ndata:{json.dumps({'job_id': job_id})}\n\n"
+                    return
+            await asyncio.sleep(1) 
+                        
 
     
     return StreamingResponse(event_generator(), media_type="text/event-stream",header={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"})
