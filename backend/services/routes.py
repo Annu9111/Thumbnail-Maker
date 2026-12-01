@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status,uploadedFile, File
 import logging
 import asyncio
 import os
+import json
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
@@ -115,7 +116,29 @@ def get_job(job_id: str, session: Session = Depends(get_session)):
 @router.get("/jobs/{job_id}/stream")
 async def stream_job_status(job_id: str):
     async def event_generator():
-        pass
+        from database import engine
+        sent_thumbnails = set()
+        
+        while True:
+            with Session(engine) as session:
+                job = session.get(Job, job_id)
+                if not job:
+                    yield f"event: error\ndata:{json.dumps("error: Job not found")}"
+                    return
+                thumbnails = session.exec(select(Thumbnail).where(Thumbnail.job_id == job_id).all())
+                
+                for t in thumbnails:
+                    if t.id  in sent_thumbnails:
+                        continue
+                    if t.status == "uploading":
+                        variants = get_variants(t.imagekit_url) 
+                        data = json.dumps({
+                            "thumbnail_id": t.id,
+                            "style_name": t.style_name,
+                            "imagekit_url": t.imagekit_url,
+                            "variants": variants
+                        })
+
     
     return StreamingResponse(event_generator(), media_type="text/event-stream",header={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"})
 
