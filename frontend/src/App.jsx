@@ -23,25 +23,27 @@ function App() {
 
     const eventSourceRef = useRef(null);
 
-    // Close SSE connection when component unmounts
+    // Close the SSE connection when the component unmounts.
     useEffect(() => {
         return () => {
             eventSourceRef.current?.close();
         };
     }, []);
 
-    // Handle image selection
+    // Handle image selection.
     function handleFileChange(event) {
         const selectedFile = event.target.files?.[0];
 
         if (!selectedFile) return;
 
         if (!selectedFile.type.startsWith("image/")) {
+            setFile(null);
             setError("Please select a valid image.");
             return;
         }
 
         if (selectedFile.size > 10 * 1024 * 1024) {
+            setFile(null);
             setError("Image must be smaller than 10 MB.");
             return;
         }
@@ -50,7 +52,26 @@ function App() {
         setError("");
     }
 
-    // Generate thumbnails
+    // Add or update a thumbnail without creating duplicates.
+    function updateThumbnail(data, failed = false) {
+        const thumbnailId = data.thumbnail_id ?? data.id;
+
+        const updatedThumbnail = {
+            ...data,
+            thumbnail_id: thumbnailId,
+            failed,
+        };
+
+        setThumbnails((previous) => {
+            const filtered = previous.filter(
+                (item) => item.thumbnail_id !== thumbnailId
+            );
+
+            return [...filtered, updatedThumbnail];
+        });
+    }
+
+    // Generate thumbnails.
     async function handleGenerate(event) {
         event.preventDefault();
 
@@ -65,7 +86,9 @@ function App() {
         }
 
         try {
+            // Close any previous SSE connection.
             eventSourceRef.current?.close();
+            eventSourceRef.current = null;
 
             setLoading(true);
             setError("");
@@ -73,48 +96,48 @@ function App() {
             setJobId(null);
             setStatus("Uploading your headshot...");
 
-            // STEP 1: Upload headshot
+            // STEP 1: Upload headshot.
             const uploaded = await uploadHeadshot(file);
+
+            if (!uploaded.url) {
+                throw new Error("Headshot upload did not return a URL.");
+            }
 
             setStatus("Creating your generation job...");
 
-            // STEP 2: Create job
+            // STEP 2: Create generation job.
             const job = await createJob({
-                prompt,
+                prompt: prompt.trim(),
                 numThumbnails,
                 headshotUrl: uploaded.url,
             });
 
+            if (!job.job_id) {
+                throw new Error("The backend did not return a job ID.");
+            }
+
             setJobId(job.job_id);
             setStatus("AI is generating your thumbnails...");
 
-            // STEP 3: Subscribe to SSE updates
+            // STEP 3: Subscribe to live generation updates.
             const es = subscribeToJob(job.job_id, {
                 onThumbnailReady: (data) => {
-                    setThumbnails((previous) => {
-                        const filtered = previous.filter(
-                            (item) =>
-                                item.thumbnail_id !== data.thumbnail_id
-                        );
-
-                        return [...filtered, data];
-                    });
+                    updateThumbnail(data, false);
                 },
 
                 onThumbnailFailed: (data) => {
-                    setThumbnails((previous) => [
-                        ...previous,
-                        {
-                            ...data,
-                            failed: true,
-                        },
-                    ]);
+                    updateThumbnail(data, true);
                 },
 
                 onJobCompleted: () => {
                     setStatus("All thumbnails processed!");
                     setLoading(false);
-                    esClose();
+
+                    es.close();
+
+                    if (eventSourceRef.current === es) {
+                        eventSourceRef.current = null;
+                    }
                 },
 
                 onError: () => {
@@ -126,26 +149,31 @@ function App() {
 
             eventSourceRef.current = es;
 
-            function esClose() {
-                es.close();
-                eventSourceRef.current = null;
-            }
-
         } catch (err) {
-            console.error(err);
+            console.error("Thumbnail generation error:", err);
+
             setError(err.message || "Something went wrong.");
             setStatus("");
             setLoading(false);
+
+            eventSourceRef.current?.close();
+            eventSourceRef.current = null;
         }
     }
 
-    // Download generated thumbnail
+    // Download a generated thumbnail.
     function downloadImage(url, filename) {
+        if (!url) {
+            setError("Image URL is not available.");
+            return;
+        }
+
         const link = document.createElement("a");
 
         link.href = url;
         link.download = filename;
         link.target = "_blank";
+        link.rel = "noopener noreferrer";
 
         document.body.appendChild(link);
         link.click();
@@ -167,9 +195,10 @@ function App() {
                 </span>
             </header>
 
-            {/* HERO */}
+            {/* MAIN CONTENT */}
             <main className="container">
 
+                {/* HERO SECTION */}
                 <section className="hero">
                     <span className="eyebrow">
                         CREATE WITH AI
@@ -186,12 +215,13 @@ function App() {
                     </p>
                 </section>
 
-                {/* FORM */}
+                {/* GENERATOR FORM */}
                 <form
                     className="generator-card"
                     onSubmit={handleGenerate}
                 >
 
+                    {/* STEP 1: UPLOAD HEADSHOT */}
                     <div className="section-heading">
                         <span>01</span>
                         <h2>Upload your headshot</h2>
@@ -200,7 +230,7 @@ function App() {
                     <label className="upload-area">
                         <input
                             type="file"
-                            accept="image/*"
+                            accept="image/png,image/jpeg,image/webp"
                             onChange={handleFileChange}
                             hidden
                         />
@@ -217,6 +247,7 @@ function App() {
                                 <strong>
                                     Click to upload your photo
                                 </strong>
+
                                 <small>
                                     PNG, JPG or WEBP (maximum 10 MB)
                                 </small>
@@ -224,6 +255,7 @@ function App() {
                         )}
                     </label>
 
+                    {/* STEP 2: PROMPT */}
                     <div className="section-heading">
                         <span>02</span>
                         <h2>Describe your thumbnail</h2>
@@ -237,6 +269,7 @@ function App() {
                         rows={5}
                     />
 
+                    {/* STEP 3: QUANTITY */}
                     <div className="section-heading">
                         <span>03</span>
                         <h2>Choose thumbnail quantity</h2>
@@ -252,9 +285,7 @@ function App() {
                                         ? "quantity-btn active"
                                         : "quantity-btn"
                                 }
-                                onClick={() =>
-                                    setNumThumbnails(number)
-                                }
+                                onClick={() => setNumThumbnails(number)}
                             >
                                 {number}
                                 {number === 1
@@ -264,6 +295,7 @@ function App() {
                         ))}
                     </div>
 
+                    {/* GENERATE BUTTON */}
                     <button
                         className="generate-btn"
                         type="submit"
@@ -274,12 +306,14 @@ function App() {
                             : "✦ Generate Thumbnails"}
                     </button>
 
+                    {/* ERROR MESSAGE */}
                     {error && (
                         <div className="error-message">
                             {error}
                         </div>
                     )}
 
+                    {/* STATUS MESSAGE */}
                     {status && (
                         <div className="status-message">
                             {status}
@@ -288,7 +322,7 @@ function App() {
 
                 </form>
 
-                {/* RESULTS */}
+                {/* RESULTS SECTION */}
                 {(thumbnails.length > 0 || loading) && (
                     <section className="results-section">
 
@@ -297,6 +331,7 @@ function App() {
                                 <span className="eyebrow">
                                     YOUR CREATIONS
                                 </span>
+
                                 <h2>Generated thumbnails</h2>
                             </div>
 
@@ -307,15 +342,18 @@ function App() {
                             )}
                         </div>
 
+                        {/* LOADING INDICATOR */}
                         {loading && (
                             <div className="loading-box">
                                 <div className="spinner"></div>
+
                                 <p>
                                     Your thumbnails are being generated...
                                 </p>
                             </div>
                         )}
 
+                        {/* THUMBNAIL CARDS */}
                         <div className="thumbnail-grid">
 
                             {thumbnails.map((thumbnail) => {
@@ -331,19 +369,35 @@ function App() {
 
                                         {thumbnail.failed ? (
                                             <div className="failed-box">
-                                                <h3>Generation failed</h3>
+                                                <h3>
+                                                    Generation failed
+                                                </h3>
+
                                                 <p>
-                                                    {thumbnail.error_message}
+                                                    {thumbnail.error_message ||
+                                                        "Something went wrong while generating this thumbnail."}
                                                 </p>
                                             </div>
                                         ) : (
                                             <>
-                                                <img
-                                                    src={imageUrl}
-                                                    alt={thumbnail.style_name}
-                                                />
+                                                {imageUrl ? (
+                                                    <img
+                                                        src={imageUrl}
+                                                        alt={
+                                                            thumbnail.style_name ||
+                                                            "Generated thumbnail"
+                                                        }
+                                                    />
+                                                ) : (
+                                                    <div className="failed-box">
+                                                        <p>
+                                                            Image URL is not available.
+                                                        </p>
+                                                    </div>
+                                                )}
 
                                                 <div className="thumbnail-info">
+
                                                     <h3>
                                                         {thumbnail.style_name
                                                             ?.replaceAll("_", " ")
@@ -357,16 +411,19 @@ function App() {
                                                     </span>
 
                                                     <button
+                                                        type="button"
                                                         className="download-btn"
+                                                        disabled={!imageUrl}
                                                         onClick={() =>
                                                             downloadImage(
                                                                 imageUrl,
-                                                                `${thumbnail.style_name}.png`
+                                                                `${thumbnail.style_name || "thumbnail"}.png`
                                                             )
                                                         }
                                                     >
                                                         ↓ Download
                                                     </button>
+
                                                 </div>
                                             </>
                                         )}
